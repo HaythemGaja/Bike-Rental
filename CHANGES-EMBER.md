@@ -224,3 +224,151 @@ Removed lines: the `os.chdir("C:\\Users\\admin\\...")` call,
 `pdp.graph_from_dot_data(...)`, `graph.write_png("DT.png")`, and
 `Image(graph.create_png())`. No files were deleted. The committed
 `Python Sample Output.csv` and the docx report are unchanged.
+
+---
+
+# Second fresh-eyes pass (appended)
+
+Scope: same tree, re-read cell by cell as if new. Pass-one fixes above
+were verified in place, not redone. No commit, push, or remote was
+touched. No emulator was started. No credentials exist in the tree.
+
+Verification environment (throwaway venv `/tmp/bike2-venv`, nothing
+installed into the tree): Python 3.14.4, pandas 3.1.2, numpy 2.5.5,
+scikit-learn 1.10.0, statsmodels 0.15.0, seaborn 0.13.2,
+matplotlib 3.11.2, graphviz 0.21, nbconvert 7.18.0, ipykernel 7.4.0,
+Graphviz `dot` 14.1.2 — the same resolved versions as pass one. The
+system `python3` has none of the scientific packages.
+
+## Fixes applied (second pass)
+
+Notebook edits are source-only in 3 cells (1, 16, 32). Verified by
+JSON deep comparison against the pre-edit tree: only those three
+cells' `source` arrays differ; all outputs, execution counts, and
+metadata are unchanged. No files were deleted.
+
+1. **Dead imports left behind by pass-one removals** (cell 1).
+   `import os` was used only by the removed `os.chdir(...)` call
+   (0 `os.` uses remain in code cells, grepped fresh) and
+   `from IPython.display import Image` was used only by the removed
+   pydotplus `Image(graph.create_png())` line (its sole remaining
+   occurrence was the import itself). Both lines removed. Side
+   benefit: the notebook no longer needs IPython importable for a
+   headless run, so the README dependency list is now exact.
+
+2. **KNN-imputation cell silently reset the row index** (cell 16).
+   `pd.DataFrame(KNNImputer(...).fit_transform(...), columns=...)`
+   builds a fresh `RangeIndex`, discarding the source index. Cell 20
+   then reattaches `instant`/`dteday` with `pd.concat(axis=1)`, which
+   aligns on index labels — so the imputed rows pair with the right
+   identifiers today only because `read_csv` yields a `RangeIndex`
+   and nothing upstream filters rows. Any upstream row filtering
+   would mis-pair or NaN-fill rows silently, with no error. Fix:
+   pass `index=df.iloc[:,2:15].index` through, one argument. Venv
+   probe of the old form on a frame indexed `[10, 20, 30, 40]`
+   returned index `[0, 1, 2, 3]`; the fixed cell preserves
+   `[10, 20, 30, 40]` (pinned by test below). Companion fragility
+   left as found-not-fixed: cell 20's `reset_index(drop=True)` on the
+   left concat operand is a no-op only while that index is a
+   `RangeIndex`; removing it was left out to keep this pass minimal.
+
+3. **`RMSE` paired Series by index label, unlike `MAPE`** (cell 32).
+   Pass one made `MAPE` convert with `np.asarray(...)`, but `RMSE`
+   still subtracted raw inputs. Series-minus-Series aligns on index
+   labels, so if predictions were ever a Series (today they are
+   sklearn ndarrays, which pair positionally and correctly), rows
+   would pair wrongly and silently. Fix: mirror the `MAPE`
+   conversion in `RMSE`. Venv probe: old form on shuffled-index
+   Series inputs returned 1.2910 (label-aligned) where positional
+   pairing gives sqrt(3) = 1.7321 (pinned by test below). No change
+   at current call sites; end-to-end metrics are identical.
+
+## Tests added (second pass)
+
+`tests/test_notebook_fixes.py` extended from 14 to 19 tests: 3 new
+static tests (dead imports gone, cell-16 `index=` pin, both metric
+functions converting — `np.asarray(actual, dtype=float)` count now
+2) and 2 new behavioural tests (exec the real cell 32 and assert
+positional RMSE on shuffled-index Series; exec the real cell 16 on
+a non-default-index frame and assert the index survives with no
+NaNs left). The two behavioural pins were probe-checked against
+reconstructed old-form snippets in the venv: both fail on the old
+forms (values above) and pass on the fixed cells.
+
+Exact results:
+
+- System python3 (no pandas/numpy/sklearn): `Ran 19 tests ... OK
+  (skipped=5)` — 14 passed, 5 skipped.
+- Venv python (stack above): `Ran 19 tests ... OK` — 19 passed,
+  0 skipped.
+
+## End-to-end re-verification (second pass)
+
+The fixed notebook was copied to `/tmp/bike2-test/run/` with the
+real UCI day file as `Day.csv` (downloaded to `/tmp` only; 731 rows)
+and executed top-to-bottom with `jupyter nbconvert --execute
+--allow-errors`. Result: execution counts 1–38 sequential for the
+38 code cells, **zero error outputs**, no stderr streams, `DT.png`
+produced in `/tmp`. Metrics on the shared seeded split match the
+pass-one table exactly (cnt MAPE/RMSE: decision tree 18.46/0.1181,
+random forest 15.53/0.0932, linear 21.28/0.1098), confirming the
+three second-pass fixes change no results on the current pipeline.
+Nothing was copied back into the tree: `Day.csv`, `DT.png`, the
+executed notebook, and the regenerated sample CSV exist only under
+`/tmp/bike2-test/`. Fresh cross-check of the stale-outputs finding:
+regenerated first-row `casual_pd` is 0.553280 vs committed
+0.474158, the same gap pass one measured.
+
+## Found, not fixed (second pass; restated)
+
+Everything in pass one's "Found, not fixed" still stands, rechecked
+fresh where cheap: `Day.csv` still absent from the tree (supplied
+in `/tmp` only for the verification above); saved outputs still
+stale and internally inconsistent (execution counts out of order,
+displayed numbers predate the seeded code — README already warns);
+sample predictions still in normalised units with
+`cnt_pd ≠ casual_pd + registered_pd` (fresh stdlib recomputation:
+`cnt − (casual + registered)` = −0.417, −0.322, −0.128, −0.175,
+−0.163; predictions row −0.404, −0.329, −0.154, −0.183, −0.201);
+normalisation leakage (min/max fit on all rows before the split,
+cell 29 before cell 34) stands, as does the by-design full-data fit
+behind the sample-output demo in cell 51 (comment says the model is
+built on the complete dataset, so those five predictions are
+in-sample); positional `iloc` throughout (64 occurrences in code
+cells by fresh count) still guarded only by the cell-6 schema
+assert; the docx report still unedited (fresh check: document
+properties still say 27 pages, no hardcoded path, library names, or
+`Day.csv` string in its text, so the pass-one TOC page-number
+concern stands); the markdown above cell 3 still says a statement
+sets the working directory (now a comment-only cell) — text frozen
+by the no-content-changes rule for this pass; still no
+`requirements.txt`, versions pinned nowhere (today's resolved set
+listed above); notebook metadata still advertises Python 3.6.4
+(harmless). Checked fresh and not defects: cell 8's
+`iloc[:,1:15]` slice matches its comment; cell 24's correlation
+slice is all-numeric; `sns.diverging_palette(1000, 10, ...)` still
+runs warning-free on seaborn 0.13.2 (zero stderr end-to-end);
+cell 55's string-date timeline plot executes clean on matplotlib
+3.11.2.
+
+## Unverified, plainly (second pass)
+
+- Tree notebook saved outputs were again **not** regenerated
+  in-tree; end-to-end success is demonstrated only on the `/tmp`
+  copy with a downloaded `Day.csv` on the modern stack above. The
+  original Python 3.6.4 / 2019-era stack was not reproduced.
+- Bit-for-bit equivalence between `KNNImputer` and the old
+  `fancyimpute` KNN remains unverified (carry-over from pass one).
+- The docx was verified by extracted text and document properties
+  only, not by rendered pages, images, or equations.
+- There is no package build in this repo to run; verification is
+  `unittest` plus `nbconvert --execute`, both reported above with
+  exact counts. Anything beyond that (e.g. rendering the docx) was
+  not feasible here and was not faked.
+
+## Removals disclosed (second pass)
+
+Removed lines: `import os` and `from IPython.display import Image`
+(cell 1). No files were deleted. The committed
+`Python Sample Output.csv`, the docx report, and the README are
+unchanged by this pass.

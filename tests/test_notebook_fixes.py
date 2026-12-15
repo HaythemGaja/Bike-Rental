@@ -78,6 +78,23 @@ class StaticFixTests(unittest.TestCase):
         self.assertIn("from graphviz import Source", FULL)
         self.assertIn("graph = Source(dot_data.getvalue())", FULL)
 
+    def test_dead_imports_removed(self):
+        # Second pass: `os` (only used by the removed chdir) and
+        # `IPython.display.Image` (only used by the removed pydotplus
+        # rendering) were imported but never used anywhere.
+        self.assertNotIn("import os", FULL)
+        self.assertNotIn("IPython.display", FULL)
+
+    def test_knn_imputation_preserves_index(self):
+        # Second pass: cell 16 must carry the source index through, or
+        # the cell-20 concat silently pairs rows by a fresh RangeIndex.
+        self.assertIn("index=df.iloc[:,2:15].index", FULL)
+
+    def test_rmse_converts_to_array_like_mape(self):
+        # Second pass: both metric functions normalise inputs first, so
+        # Series arguments pair positionally, never by index label.
+        self.assertEqual(FULL.count("np.asarray(actual, dtype=float)"), 2)
+
     def test_schema_assert_pins_day_csv_columns(self):
         self.assertIn('assert list(rental_data.columns) == ["instant", "dteday", "season"', FULL)
         self.assertIn('"windspeed", "casual", "registered", "cnt"]', FULL)
@@ -124,6 +141,26 @@ class BehaviouralTests(unittest.TestCase):
         self.assertIn("const", list(ns["cnt_model"].params.index))
         exec(pred_src, ns)
         self.assertEqual(len(ns["cnt_predictions"]), 10)
+
+    def test_rmse_pairs_positionally_not_by_index(self):
+        ns = {"np": np}
+        exec(mape_cell_source(), ns)
+        actual = pd.Series([1.0, 2.0, 4.0], index=[2, 0, 1])
+        predicted = pd.Series([1.0, 2.0, 1.0])
+        # Positional errors are 0, 0, 3 (RMSE sqrt(3)); label alignment
+        # would pair different rows and give sqrt(5/3) instead.
+        self.assertEqual(ns["RMSE"](actual, predicted), np.sqrt(3.0))
+
+    def test_knn_imputation_cell_preserves_index(self):
+        src = next(s for s in SOURCES if "KNNImputer(n_neighbors=3).fit_transform" in s)
+        cols = [f"c{i}" for i in range(16)]
+        df = pd.DataFrame(np.arange(64, dtype=float).reshape(4, 16),
+                          columns=cols, index=[10, 20, 30, 40])
+        df.iloc[1, 11] = np.nan
+        ns = {"pd": pd, "df": df, "KNNImputer": KNNImputer}
+        exec(src, ns)
+        self.assertEqual(list(ns["df"].index), [10, 20, 30, 40])
+        self.assertFalse(ns["df"].isnull().any().any())
 
     def test_knnimputer_fills_missing_values(self):
         x = np.array([[1.0, 2.0], [np.nan, 4.0], [3.0, 6.0]])
