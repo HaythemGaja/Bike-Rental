@@ -1,0 +1,226 @@
+# CHANGES-EMBER — Bike-Rental perfecting pass
+
+Scope: the repo in `Bike-Rental/` (`Bike Rental Python.ipynb`, 64 cells;
+`Project Report - Bike Rental.docx`; `Python Sample Output.csv`, 5 rows;
+`README.md`, 2 lines). The whole repo was read as if new: every notebook
+cell source and saved output, the report text extracted from the docx,
+the CSV values, and the README. No commit, push, or remote was touched.
+No emulator was started. No credentials exist in the tree.
+
+Verification environment (throwaway venv in `/tmp`, nothing installed
+into the tree): Python 3.14.4, pandas 3.1.2, numpy 2.5.5,
+scikit-learn 1.10.0, statsmodels 0.15.0, seaborn 0.13.2,
+matplotlib 3.11.2, graphviz 0.21, nbconvert 7.18.0, ipykernel 7.4.0,
+Graphviz `dot` 14.1.2. The system `python3` on this machine has none of
+the scientific packages, so system-python test runs skip the
+behavioural tests (exact counts below).
+
+## Fixes applied
+
+Notebook edits are source-only in 14 cells (1, 3, 6, 16, 32, 34, 35, 38,
+40, 44, 45, 51, 57, 59). Cell outputs, execution counts, and metadata in
+the tree notebook are byte-preserved from the original (verified by
+JSON comparison against a pre-edit copy). No files were deleted.
+
+1. **Broken import: `sklearn.externals.six`** (cell 1).
+   `from sklearn.externals.six import StringIO` raises
+   `ModuleNotFoundError` on every scikit-learn since 0.23 (confirmed
+   here), so the notebook died at import. Replaced with
+   `from io import StringIO`, the stdlib class the code actually uses.
+
+2. **Unmaintained imputer: `fancyimpute.KNN`** (cells 1, 16).
+   `fancyimpute` is unmaintained and did not finish installing here
+   (60 s probe timed out mid-tree in its cvxpy dependencies), while
+   scikit-learn is already a dependency. Replaced
+   `KNN(k=3).fit_transform(...)` with
+   `KNNImputer(n_neighbors=3).fit_transform(...)` from
+   `sklearn.impute`: same algorithm, same k, same uniform weighting
+   default. See "unverified" for the equivalence caveat.
+
+3. **Hardcoded Windows path** (cell 3).
+   `os.chdir("C:\\Users\\admin\\Desktop\\Aravi\\...")` made the notebook
+   fail on every other machine. Removed; the cell now states that
+   `Day.csv` must sit next to the notebook, which is how the two
+   existing `read_csv("Day.csv")` calls (cells 5, 54) already work.
+
+4. **Schema pin** (cell 6). The notebook uses positional `iloc` slices
+   in 63 places, which silently compute wrong results if the CSV
+   column order changes. Added an assertion of the full 16-column
+   `Day.csv` order (`instant` … `cnt`, per report Table 1.3) so a
+   wrong file fails loudly at load instead of silently downstream.
+   The `iloc` code itself was not rewritten (see found-not-fixed).
+
+5. **Non-reproducible, incomparable model comparison** (cells 34, 35,
+   40, 51). `train_test_split` and both tree ensembles had no
+   `random_state`, and the saved execution counts prove the printed
+   metrics came from different runs (split at count 89, decision-tree
+   metrics at 22, random-forest at 90–92, linear regression at 75–77),
+   so the "Random Forest is best" conclusion (cell 49) compared models
+   on different test sets. Added `random_state=42` to the split, all
+   three decision trees, and all six random forests (fit and final).
+   On one shared seeded split the conclusion still holds for `cnt`
+   (MAPE: decision tree 18.46, random forest 15.53, linear 21.28;
+   RMSE: 0.118, 0.093, 0.110). Full numbers under Verification.
+
+6. **OLS fitted without an intercept** (cells 44, 45).
+   `sm.OLS(y, X)` does not add a constant, so all three linear models
+   were forced through the origin; the saved summary confirms no
+   `const` row and an uncentred R-squared of 0.966. Both fit and
+   predict now wrap features in
+   `sm.add_constant(..., has_constant='add')`. With the constant, the
+   `cnt` model on the seeded split has `const = 0.0847` and a
+   (centred, comparable) R-squared of 0.779.
+
+7. **MAPE divided by zero** (cell 32). Targets are min–max normalised
+   in cell 29, so the minimum row has `actual == 0` and the old MAPE
+   returned inf/nan whenever that row landed in the test set. MAPE now
+   averages over non-zero actuals and returns `nan` only if every
+   actual is zero. RMSE is unchanged.
+
+8. **"Average Count" bar charts plotted every raw row** (cells 57, 59).
+   `plt.bar(rental_data["workingday"], rental_data["cnt"])` draws 731
+   overlapping bars at x = 0/1 (same for `weathersit`), not the
+   averages the ylabel and the interpreting markdown (cells 58, 60)
+   describe. Both charts now plot
+   `rental_data.groupby(...)[ "cnt"].mean()`, keeping the original
+   labels and bar width.
+
+9. **Decision-tree rendering broken on current libraries** (cells 1,
+   38). First end-to-end run failed only here:
+   `TypeError: sequence item 1: expected str instance, ParseResults
+   found` from unmaintained `pydotplus` against modern pyparsing.
+   Replaced `import pydotplus as pdp` +
+   `pdp.graph_from_dot_data(...)` / `graph.write_png(...)` /
+   `Image(graph.create_png())` with `from graphviz import Source` +
+   `Source(dot_data.getvalue())` + `graph.render("DT", format="png")`.
+   Same DOT input, same exported `DT.png`, same displayed tree.
+
+10. **README gave no run instructions** (`README.md`).
+    Original two lines kept verbatim; added a short Running section:
+    `Day.csv` is required and is not in the repo, its 16 columns, the
+    dependency list (with `graphviz` replacing `pydotplus`), and the
+    warning that saved outputs predate the seeded code.
+
+## Tests added
+
+`tests/test_notebook_fixes.py` (stdlib `unittest`; no test harness
+existed in this repo). 11 static tests pin every fix above against the
+notebook JSON (no hardcoded path, both import swaps, all seed counts,
+`add_constant` fit+predict counts, MAPE mask, both `groupby(...).mean()`
+charts, schema assert, graphviz rendering, all code cells compile,
+sample CSV shape unchanged). 3 behavioural tests exec the actual
+notebook MAPE cell (zero-actual and known-value cases) and the actual
+OLS fit/predict cells on synthetic frames (asserts a `const`
+coefficient exists), and smoke-test `KNNImputer`; they skip when the
+scientific stack is absent.
+
+Exact results:
+
+- System python3 (no pandas/numpy/sklearn): `Ran 14 tests ... OK
+  (skipped=3)` — 11 passed, 3 skipped.
+- Venv python (stack above): `Ran 14 tests ... OK` — 14 passed,
+  0 skipped.
+
+## End-to-end verification
+
+The fixed notebook was copied to `/tmp/bike-test/run/` with the real
+UCI day file as `Day.csv` (731 rows; first rows match the report's
+sample tables exactly) and executed top-to-bottom with
+`jupyter nbconvert --execute --allow-errors`. Result: execution counts
+1–38 sequential for the 38 code cells, **zero error outputs**, no
+stderr warnings, `DT.png` produced in `/tmp`. A second execution
+reproduced identical metrics, confirming the seeds work. Metrics on
+the shared seeded split (test size 0.2):
+
+| Model | Casual MAPE / RMSE | Registered MAPE / RMSE | Cnt MAPE / RMSE |
+|---|---|---|---|
+| Decision tree | 46.32 / 0.1452 | 18.53 / 0.1139 | 18.46 / 0.1181 |
+| Random forest | 43.91 / 0.1550 | 15.20 / 0.0932 | 15.53 / 0.0932 |
+| Linear regression | 62.95 / 0.1398 | 21.10 / 0.1065 | 21.28 / 0.1098 |
+
+Nothing from this run was copied back into the tree: `Day.csv`,
+`DT.png`, regenerated outputs, and the executed notebook exist only
+under `/tmp/bike-test/`. The tree `Python Sample Output.csv` is
+byte-unchanged (its shape is pinned by test).
+
+## Found, not fixed
+
+- **`Day.csv` is missing from the repo** (notebook cells 5 and 54 read
+  it). Mechanism: the fresh clone cannot run at all. Not fixed by
+  adding the file, because fabricating or vendoring 731 rows was out
+  of scope for a minimal pass; the code now looks for it next to the
+  notebook and the README says where it comes from (UCI Bike Sharing
+  day-level file). Supplying the file is the owner's step.
+- **Saved notebook outputs are stale and internally inconsistent.**
+  Execution counts run 53, 2, 3, …, 89, 90–92, 75–83, 93, 100, 102–116
+  out of order, and every source fix above changes results, so the
+  displayed numbers (e.g. old MAPE/RMSE tables, OLS R-squared 0.966)
+  no longer correspond to the code beside them. Left in place for a
+  minimal diff; the README instructs readers to re-run all cells.
+  Clearing or regenerating them in-tree was deliberately not done,
+  since regeneration requires the missing `Day.csv`.
+- **Sample output predictions are in normalised units, not bike
+  counts, and `cnt_pd ≠ casual_pd + registered_pd`.** Mechanism: cell
+  29 min–max normalises each target with its own range, then three
+  independent models predict each normalised target, so the identity
+  `cnt = casual + registered` (true in raw counts, report Table 1.3)
+  breaks in normalised space. Measured on the committed CSV:
+  `cnt − (casual + registered)` is −0.417, −0.322, −0.128, −0.175,
+  −0.163 per row, and `cnt_pd − (casual_pd + registered_pd)` is
+  −0.404, −0.329, −0.154, −0.183, −0.201. Inverse-transforming needs
+  the per-target min/max from a full re-run, so the CSV was left
+  untouched and this is disclosed instead. A re-run also changes the
+  predictions anyway (first row `casual_pd`: committed 0.474158 vs
+  re-run 0.553280 on the seeded code).
+- **Normalisation leakage** (cell 29). Min/max are computed on the
+  full dataset before the split (cell 34), so test rows influence the
+  training scale. The effect is small for min/max scaling, but the
+  proper fix restructures cells 29/34 and invalidates the sample
+  output; not done in a minimal pass.
+- **Positional `iloc` throughout** (63 uses). Correct only while the
+  `Day.csv` column order matches the report; mitigated by the new
+  schema assert (fix 4), not rewritten to column names, which would
+  be a large unverifiable churn without the dataset in-tree.
+- **Report docx not edited.** `Project Report - Bike Rental.docx` is
+  a 27-page (per document properties) binary Word file; it contains
+  no hardcoded path or library names in its text, but its table of
+  contents lists References at p. 45, which cannot be right for the
+  stored page count, and its numbers describe the pre-fix pipeline.
+  Editing binary Word content safely was not feasible here; listed
+  for the owner. Page-by-page rendering was not verified.
+- **Cosmetic leftover:** the markdown above cell 3 still says "To set
+  the working directory, the following statement is used," now
+  followed by a comment-only cell. Harmless; left to keep the diff
+  minimal.
+- **Checked, not a defect:** `sns.diverging_palette(1000, 10,
+  as_cmap=True)` (cell 25) still works in seaborn 0.13.2 with no
+  warning, so it was left unchanged.
+
+## Unverified, plainly
+
+- The tree notebook's saved outputs were **not** regenerated in-tree;
+  end-to-end success was demonstrated only on the `/tmp` copy with a
+  downloaded `Day.csv` on the modern stack listed above. Results on
+  the original Python 3.6.4 / 2019-era stack cannot be reproduced
+  here and were not attempted.
+- Bit-for-bit equivalence between `KNNImputer` and the old
+  `fancyimpute` KNN was not verified (the old library was not
+  installed); both are k = 3 neighbour-mean imputers, but neighbour
+  tie-breaking and weighting details may differ slightly, which can
+  move imputed training values. The five sample-input feature values
+  were identical between the committed CSV and the re-run, because
+  those rows were not themselves imputed.
+- The docx report was verified by extracted text only, not by
+  rendered pages, images, or equations.
+- No `requests`/`requirements.txt` existed or was added; dependency
+  versions above are whatever `uv` resolved latest today, pinned
+  nowhere in the repo.
+
+## Removals disclosed
+
+Removed lines: the `os.chdir("C:\\Users\\admin\\...")` call,
+`from fancyimpute import KNN`, `import pydotplus as pdp`,
+`from sklearn.externals.six import StringIO`,
+`pdp.graph_from_dot_data(...)`, `graph.write_png("DT.png")`, and
+`Image(graph.create_png())`. No files were deleted. The committed
+`Python Sample Output.csv` and the docx report are unchanged.
