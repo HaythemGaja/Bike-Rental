@@ -12,6 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 NB_PATH = REPO / "Bike Rental Python.ipynb"
 CSV_PATH = REPO / "Python Sample Output.csv"
+README_PATH = REPO / "README.md"
 
 try:
     import numpy as np
@@ -98,6 +99,20 @@ class StaticFixTests(unittest.TestCase):
     def test_schema_assert_pins_day_csv_columns(self):
         self.assertIn('assert list(rental_data.columns) == ["instant", "dteday", "season"', FULL)
         self.assertIn('"windspeed", "casual", "registered", "cnt"]', FULL)
+
+    def test_readme_gives_day_csv_source_and_case_instruction(self):
+        # Third pass: the UCI zip ships `day.csv` (lowercase) plus
+        # `hour.csv`; the notebook reads `Day.csv`, so the README must
+        # give the download source and say to rename `day.csv` to
+        # `Day.csv` (case matters on Linux/macOS), not `hour.csv`.
+        readme = README_PATH.read_text(encoding="utf-8")
+        self.assertIn(
+            "https://archive.ics.uci.edu/static/public/275/bike+sharing+dataset.zip",
+            readme,
+        )
+        self.assertIn("`day.csv` (lowercase)", readme)
+        self.assertIn("renamed to `Day.csv`", readme)
+        self.assertIn("`hour.csv`", readme)
 
     def test_sample_output_csv_unchanged_shape(self):
         with CSV_PATH.open(newline="") as f:

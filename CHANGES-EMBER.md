@@ -372,3 +372,124 @@ Removed lines: `import os` and `from IPython.display import Image`
 (cell 1). No files were deleted. The committed
 `Python Sample Output.csv`, the docx report, and the README are
 unchanged by this pass.
+
+---
+
+# Third pass — targeted (appended)
+
+Scope: targeted themes only — clean-checkout buildability, README
+accuracy, and correctness a user could hit. Pass-one and pass-two
+fixes above were verified in place, not redone. The notebook itself
+is unchanged by this pass (md5 `79f3f025e9d94af4a311c7351f0308d2`,
+identical to the pre-pass copy); only `README.md`, the test file,
+and this log changed. No commit, push, or remote was touched. No
+emulator was started. No credentials exist in the tree (grepped).
+Nothing was copied back into the tree from `/tmp` verification runs.
+
+Verification environments: system `python3` 3.14.4 (no scientific
+packages); `/tmp/bike2-venv` (Python 3.12.16, pandas 3.1.2,
+numpy 2.5.5, scikit-learn 1.10.0, statsmodels 0.15.0,
+seaborn 0.13.2, matplotlib 3.11.2, graphviz 0.21, Graphviz `dot`
+present); and a fresh `/tmp/bike3-venv` created this pass with
+`uv` installing only the README dependency list, unpinned — it
+resolved to exactly the same versions above. The UCI zip was
+downloaded to `/tmp` only for the checks below.
+
+## Fixes applied (third pass)
+
+1. **README gave no way to obtain `Day.csv`, and hid a filename-case
+   trap** (`README.md`). The notebook reads `Day.csv` (cells 5, 54),
+   but the UCI zip ships the file as lowercase `day.csv` alongside
+   `hour.csv`. Evidence before the fix: in a clean `/tmp` copy of
+   the tree with only lowercase `day.csv` present (the exact name
+   inside the zip), execution failed at cell 5 with
+   `FileNotFoundError: 'Day.csv'` and every downstream code cell
+   errored in cascade. The README now gives the exact download URL
+   (`https://archive.ics.uci.edu/static/public/275/bike+sharing+dataset.zip`,
+   fetched and verified this pass), states that the zip contains
+   `day.csv` (lowercase) and `hour.csv`, and instructs the reader to
+   copy `day.csv` next to the notebook renamed to `Day.csv`. No
+   other README claim needed changing: the 731-row count and the
+   16-column list were rechecked byte-for-byte against the UCI
+   header (exact match), and the dependency list matches the
+   notebook imports 1:1 (`graphviz`, `io`, `matplotlib`, `numpy`,
+   `pandas`, `seaborn`, `sklearn`, `statsmodels`).
+
+## Tests added (third pass)
+
+One static test added (19 → 20 tests total), pinning the README
+source URL, the lowercase-`day.csv` wording, the rename-to-`Day.csv`
+instruction, and the `hour.csv` warning. It fails on the pre-fix
+README, which contained none of those strings.
+
+Exact results:
+
+- System python3 (no scientific stack): `Ran 20 tests ... OK
+  (skipped=5)` — 15 passed, 5 skipped.
+- `/tmp/bike2-venv` python: `Ran 20 tests ... OK` — 20 passed.
+- Fresh `/tmp/bike3-venv` python (README deps only): `Ran 20
+  tests ... OK` — 20 passed.
+
+## End-to-end re-verification (third pass)
+
+In a clean copy under `/tmp/bike3-clean`: with only lowercase
+`day.csv`, the failure described in fix 1 reproduces (cell 5
+`FileNotFoundError`, cascade downstream). With the file correctly
+named `Day.csv` (byte-identical to a fresh UCI download, md5
+`fc9dd35812a1ee180fe17e6ef72a4121`), `jupyter nbconvert --execute`
+ran all 38 code cells with sequential counts 1–38, zero error
+outputs, zero stderr streams, and `DT.png` produced. Metrics match
+passes one and two exactly (cnt MAPE/RMSE: decision tree
+18.46/0.1181, random forest 15.53/0.0932, linear 21.28/0.1098).
+All cells were also executed in the fresh deps-only
+`/tmp/bike3-venv` (no Jupyter installed there; cells exec'd
+directly with the Agg backend) with identical metrics, confirming
+the README dependency list is sufficient for the code itself.
+Checked fresh and not defects: the interpretive markdown claims
+match the real data directionally (workingday mean cnt 4585 vs
+weekend 4330; weathersit 3 mean 1803 vs 4877 for situation 1;
+temp–cnt correlation 0.627 vs hum −0.101); no absolute paths,
+credentials, or saved error outputs remain in the tree; the tests
+pass from both the repo root and the `tests/` directory.
+
+## Found, not fixed (third pass; restated)
+
+Everything in the pass-one/two "Found, not fixed" lists still
+stands; mechanisms are recorded there and are not repeated at
+length here. Restated briefly for this targeted pass: `Day.csv`
+is still absent from the tree — supplying it remains the owner's
+step (passes one and two decided this deliberately, and this pass
+does not reverse that); the README now makes the file obtainable
+in one download with the correct name, and the md5 above lets the
+owner verify their copy. Saved notebook outputs are still stale;
+sample predictions are still in normalised units with
+`cnt_pd ≠ casual_pd + registered_pd`; normalisation leakage and
+positional `iloc` throughout stand (guarded by the cell-6 schema
+assert, which also rejects `hour.csv`); the docx report is still
+unedited; the markdown above cell 3 still describes a statement
+that no longer exists. There is still no `requirements.txt`:
+this pass found no evidence it is needed today, because a fresh
+unpinned install of the README list resolved to the verified
+versions above and ran clean — pinning remains an owner choice,
+not a demonstrated defect.
+
+## Unverified, plainly (third pass)
+
+- Tree notebook saved outputs were again **not** regenerated
+  in-tree; end-to-end success is demonstrated only on `/tmp`
+  copies with the downloaded UCI file, on Linux, headless
+  (`nbconvert --execute` and direct cell exec). Opening the
+  notebook in a GUI Jupyter/VS Code session, and on Windows/macOS,
+  was not tested here.
+- Only today's unpinned dependency resolution was verified;
+  future latest versions may drift (the same caveat as pass two).
+- Bit-for-bit equivalence between `KNNImputer` and the old
+  `fancyimpute` KNN remains unverified (carry-over from pass one).
+- The docx report was not rechecked this pass; the pass-two
+  text-only findings carry over.
+
+## Removals disclosed (third pass)
+
+None. No lines were removed from code, no files were deleted, and
+no data file was added. The notebook, the docx report, and the
+committed `Python Sample Output.csv` are unchanged by this pass.
