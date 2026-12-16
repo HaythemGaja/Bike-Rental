@@ -493,3 +493,246 @@ not a demonstrated defect.
 None. No lines were removed from code, no files were deleted, and
 no data file was added. The notebook, the docx report, and the
 committed `Python Sample Output.csv` are unchanged by this pass.
+
+---
+
+# Fourth pass — performance and accessibility only (appended)
+
+Scope: NEW themes only — measurable performance waste and
+accessibility defects a user could actually hit. Passes one to
+three above were read and verified in place, not redone. No commit,
+push, or remote was touched. No emulator was started. No
+credentials exist in the tree. Every candidate below was measured
+or viewed before any edit; candidates that did not clear the bar
+were left unchanged and are recorded with their numbers instead of
+being "optimised" for show.
+
+Verification environments: system `python3` 3.14.4 (no scientific
+packages); `/tmp/bike2-venv` from passes two/three (Python 3.12.16;
+pandas 3.1.2 and scikit-learn 1.10.0 re-verified this pass, the rest
+as recorded in pass three); `/tmp/bike3-venv` (pass-three
+deps-only venv). Profiling and figure renders ran on copies under
+`/tmp/bike2-test/run` (its `Day.csv` and venv predate this pass);
+nothing from those runs was copied into the tree except the two
+fixes below. The docx edit used a throwaway `python-docx` 1.2.0
+install in a scratch venv outside the tree, removed after use; the
+transformation is mechanical and is pinned by stdlib tests (below),
+so it can be re-run or audited without that install.
+
+## Performance findings: measured, nothing cleared the bar
+
+Per-cell timing (fixed notebook exec'd cell by cell on the `/tmp`
+copy, Agg backend): **total 2.97 s**, of which cell 1 imports are
+1.97 s. The rest is ~1.0 s across 37 cells. Slowest cells:
+cell 38 decision-tree PNG render 398 ms (the `dot` subprocess the
+cell exists to run), cell 25 correlation heatmap 227 ms (14×12
+annotated figure), cell 51 random-forest refit on the full data
+61 ms (by design — comment and cell-50 markdown say the sample
+model is built on the complete dataset; already disclosed in
+pass two), cell 40 random-forest fits 55 ms, cell 55 timeline
+plot 50 ms. Every cell-1 import is used (`sns.` ×2 for the
+heatmap/palette, all others ≥2 call sites by fresh grep), so
+there is no dead import weight left to lift; deferring imports
+would not shorten a top-to-bottom run.
+
+Specific waste candidates, benchmarked (medians, bike2-venv):
+
+| Candidate | Saving if "fixed" | Verdict |
+|---|---|---|
+| Hoist repeated `sm.add_constant` (cells 44/45 call it 3× each on the same frame; 1.21 ms train / 1.24 ms test per call) | ~4.9 ms of 2,970 ms (0.16%) | Not perceptible; rejected as padding |
+| Cell 54 re-reads `Day.csv` (1.8 ms in situ, 1.16 ms median) | ~1–2 ms | Rejected: load-bearing, not waste — cell 27 dropped `dteday`, cell 29 normalised `cnt`, and cells 55–61 need the raw columns; no pristine copy survives in memory, so the re-read *is* the recovery mechanism |
+| Cache `min()`/`max()` in cell 29 (builtin called 2× each per column) | ~0.27 ms over 3 columns (241 µs → 152 µs each) | Rejected: sub-millisecond |
+| `sns.diverging_palette(1000, 10)` in cell 25 | 2.9 ms once | Rejected: inherent to the chosen palette |
+| Repeated `iloc[:,0:5]` slices | 0.13 ms each | Rejected: hoisting dozens of slices is churn for milliseconds |
+
+Notebook file size was also checked as a "performance" surface:
+1,011,300 bytes pre-pass, JSON parse 3.4 ms, of which 971,033
+bytes are saved-output payloads (27 PNGs). Stripping outputs
+would save ~3 ms of parse time and ~1 MB of download while
+destroying the historical record passes one–three deliberately
+preserved. Rejected; the stale-outputs disclosure in passes
+one–three stands ("do not redo").
+
+**No performance change was applied.** Any edit here would have
+been below the evidence bar in the plan ("only measurable waste a
+user could hit").
+
+## Accessibility findings: two defects fixed
+
+The notebook has no interactive controls at all (zero widget
+mentions by grep; no HTML, links, or images in markdown), so there
+is no keyboard-reachability surface in the notebook itself. Its
+figures are raster PNGs with no text alternative — inherent to
+saved notebook outputs — but every figure's finding is narrated
+in adjacent markdown (cells 26, 56, 58, 60, 62, plus the EDA
+prose). Saved and freshly rendered figures were viewed this pass:
+the heatmap is fully legible (every cell annotated numerically,
+variable names on both axes, colourbar present — colour is never
+the only carrier), boxplots name the variable with values ticked
+on the y-axis, and scatter/bar cells set both axis labels in
+code. The decision tree fills 59 nodes by colour and all 59 also
+carry `value = …` text (DOT checked), so colour is redundant
+encoding there too. Two real defects did clear the bar:
+
+1. **Timeline chart x-axis was an unreadable smear** (notebook
+   cell 55). `plt.plot(rental_data["dteday"], …)` plots 731 date
+   *strings* as categories; viewed renders (saved output and a
+   fresh modern-stack render) both show a solid black bar where
+   the dates should be — no date can be read off the axis at all.
+   Fix (one line, source only): wrap in `pd.to_datetime(...)` so
+   matplotlib uses a date axis. Fresh render viewed: quarterly
+   ticks `2011-01` … `2013-01`, each legible. The plotted data,
+   labels, and downstream cells are untouched; end-to-end metrics
+   are identical (below). Old form probe: locator is
+   `StrCategoryLocator`; fixed form: `AutoDateLocator` (pinned).
+
+2. **Docx report images announced local file paths; no heading
+   navigation existed** (`Project Report - Bike Rental.docx`).
+   Fresh evidence (passes one–three extracted body text only and
+   missed image metadata): all 40 images carry `wp:docPr/@descr`
+   alt text, of which **27 are raw
+   `C:\Users\admin\AppData\Local\Microsoft\Windows\INetCache\…`
+   paths** a screen reader reads aloud verbatim, **10 are empty**,
+   and only 3 are meaningful. `word/styles.xml` defines **no
+   Heading styles at all** (23 styles; body uses `ListParagraph`
+   and direct formatting), and 0 paragraphs carried an outline
+   level, so heading navigation was unreachable in the 27-page
+   report. Fix (accessibility metadata only; no body text,
+   formatting, or images changed):
+   - Alt text: the 27 path descriptions and 10 empties now carry
+     the document's own nearest preceding `Fig …` caption
+     (suffixed `(image k of m)` inside multi-image figures), or
+     the list label for the three section-3.1 screenshots
+     (`Decision Tree output`, `Random Forest output`,
+     `Linear Regression output`). The 3 pre-existing meaningful
+     descriptions are byte-identical to before.
+   - Headings: the 31 heading paragraphs mirroring the report's
+     own Contents hierarchy (Contents/Chapters/References at
+     level 0 through 3.3.x subsections at level 3 and the three
+     `Implementation` sub-subsections at level 4) now carry
+     `w:outlineLvl`. Visual formatting is unchanged (the styles
+     are manual direct formatting; only the outline level that
+     screen-reader heading keys use was added).
+   Verification gates on the edited file (stdlib + python-docx
+   reopen, both independent routes): zip integrity OK; same 56
+   parts; **all 619 paragraph texts identical** to the original;
+   same 23 style ids; footer/core/settings/numbering texts
+   identical; 0 path-like or empty descriptions remain; 40 images
+   / 368 paragraphs / 5 tables on reopen; `outlineLvl` sits in
+   schema order (`spacing, outlineLvl, rPr` spot-checked). Nine
+   XML parts were re-serialised by the editing library (bytes
+   differ, semantics verified identical above); media parts are
+   byte-identical. Docx md5: `ade8a057835fc262de309523dc4bbd14`
+   → `8848cef0cbafab1b52bfa8bca813d3e8` (750,261 → 713,998 bytes,
+   recompression).
+
+## Tests added (fourth pass)
+
+20 → **25 tests**. Two pin the timeline fix (1 static:
+`pd.to_datetime(rental_data["dteday"])` present, raw-string plot
+absent; 1 behavioural: exec the real cell 55 on string dates,
+assert a `Date` locator and date-shaped tick labels — fails on
+the old form per the probe above, `StrCategoryLocator`). Three
+new stdlib-only tests in `tests/test_docx_accessibility.py` pin
+the docx fix (40 images all described with no `INetCache`/backslash
+paths; caption-derived alt spot checks including the 3 kept
+descriptions; the 31 `(text, outlineLvl)` headings in order) —
+all three fail on the pre-fix docx (27 garbage + 10 empty
+descriptions, 0 outline levels, probed). The behavioural guard now
+also requires matplotlib (Agg), so skips are unchanged in meaning.
+
+Exact results:
+
+- System python3 (no scientific stack): `Ran 25 tests ... OK
+  (skipped=6)` — 19 passed, 6 skipped.
+- `/tmp/bike2-venv` python: `Ran 25 tests ... OK` — 25 passed.
+- `/tmp/bike3-venv` python: `Ran 25 tests ... OK` — 25 passed.
+
+## End-to-end re-verification (fourth pass)
+
+The fixed notebook (tree md5 `074e5873912c44f014a9039cee447de7`;
+vs the pass-two copy md5 `79f3f025e9d94af4a311c7351f0308d2` the
+only difference is the one cell-55 source line, +16 bytes —
+verified by diff and by JSON deep comparison showing only that
+cell's `source` changed, outputs/counts/metadata untouched) was
+executed top-to-bottom in `/tmp/bike2-test/run` with
+`jupyter nbconvert --execute --allow-errors`: execution counts
+1–38 sequential, **zero error outputs, zero stderr streams**,
+`DT.png` produced. Metrics match passes one–three exactly (cnt
+MAPE/RMSE: decision tree 18.46/0.1181, random forest
+15.53/0.0932, linear 21.28/0.1098), confirming the timeline fix
+changes no results. The fixed cell-55 figure was also rendered
+standalone and viewed (legible quarterly date axis, above).
+Nothing from `/tmp` runs was copied into the tree; tree
+`Day.csv`/`DT.png` do not exist. `Python Sample Output.csv`
+(md5 `8b5ea0ec69fe9a21c30550dfbedb05ac`) and `README.md` are
+unchanged by this pass.
+
+## Found, not fixed (fourth pass)
+
+Performance: everything in the table above — real but
+sub-perceptible (≤5 ms on a 2.97 s run) or load-bearing/by-design.
+Recorded with numbers so a future pass does not re-derive them.
+
+Accessibility, notebook: saved figures remain raster-only (no
+alt-text channel exists for `image/png` outputs); conclusions
+remain reachable through the adjacent markdown narration, which
+is why no per-plot titles were added — titles would not give a
+screen reader the chart data and would churn 11 cells for sighted
+cosmetics. Remaining nits deliberately left: boxplots carry the
+variable name on `xlabel` with unticked-name y-values (legible
+as rendered, viewed); the first heading is `###` with no
+h1/h2 (screen-reader heading navigation still works; renumbering
+is content churn); cell 38's tree and cell 25's heatmap have no
+`plt.title` (axis/annotations carry the information).
+
+Accessibility, docx: alt text is caption-level by design — it
+identifies each figure but does not restate per-image values
+(e.g. which histogram is which variable); those readings live in
+the body prose around each figure (unchanged). No Heading
+*styles* were added (styles.xml defines none); outline levels
+were the smallest correct change, and whether Word's Navigation
+Pane (as opposed to screen-reader heading keys and outline view)
+picks up outline levels without heading styles could not be
+tested here — no Word/LibreOffice exists on this machine.
+
+Everything in passes one–three "Found, not fixed" still stands
+and was not redone: `Day.csv` absent from the tree, stale saved
+outputs, normalised-unit sample predictions, normalisation
+leakage, positional `iloc` (64 uses), the docx body text and its
+numbers (including the p.45 Contents entry), no
+`requirements.txt`. The docx body is now the *only* tree file
+whose bytes changed besides the notebook line, tests, and this
+log — its text is verified identical (above).
+
+## Unverified, plainly (fourth pass)
+
+- The edited docx was **not opened in Word or LibreOffice**
+  (neither exists here); verification is zip/XML/schema-order
+  checks, full-text identity, and python-docx reopen parity.
+  Rendering, pagination, and Navigation Pane behaviour in Word
+  are unconfirmed. The pre-edit file is recoverable from the
+  owner's GitHub history (md5 `ade8a057…` recorded above).
+- Tree notebook saved outputs were again **not** regenerated
+  in-tree — cell 55's saved figure still shows the old smear
+  until the owner re-runs the notebook (README already instructs
+  this). The fix was verified on `/tmp` renders only, viewed
+  directly, on Linux/headless modern stack.
+- Timing numbers are single-machine medians on the `/tmp` copy;
+  absolute milliseconds will differ elsewhere, but the two
+  orders of magnitude separating candidates (≤5 ms) from the run
+  total (2.97 s) carry the conclusion.
+- Bit-for-bit `KNNImputer` equivalence and the 2019-era stack
+  remain unverified (carry-overs from passes one–three).
+
+## Removals disclosed (fourth pass)
+
+Notebook: the raw-string plot call
+`plt.plot(rental_data["dteday"],rental_data["cnt"])` replaced by
+the `pd.to_datetime(...)` form; no other source line changed.
+Docx: 27 local-path alt descriptions and 10 empty ones replaced
+(the paths themselves are gone from the file); visual content,
+body text, tables, and all 40 media parts untouched. No files
+were deleted; no data file was added. The committed
+`Python Sample Output.csv` and `README.md` are unchanged by this
+pass.

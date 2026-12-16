@@ -15,6 +15,10 @@ CSV_PATH = REPO / "Python Sample Output.csv"
 README_PATH = REPO / "README.md"
 
 try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
     import statsmodels.api as sm
@@ -100,6 +104,14 @@ class StaticFixTests(unittest.TestCase):
         self.assertIn('assert list(rental_data.columns) == ["instant", "dteday", "season"', FULL)
         self.assertIn('"windspeed", "casual", "registered", "cnt"]', FULL)
 
+    def test_timeline_plot_parses_dteday_as_dates(self):
+        # Fourth pass: plotting the raw dteday strings made matplotlib treat
+        # 731 dates as categories and overplot the tick labels into an
+        # unreadable smear on the "Timeline" chart; the cell now parses
+        # them so a date axis thins the ticks to readable labels.
+        self.assertIn('plt.plot(pd.to_datetime(rental_data["dteday"]),rental_data["cnt"])', FULL)
+        self.assertNotIn('plt.plot(rental_data["dteday"],rental_data["cnt"])', FULL)
+
     def test_readme_gives_day_csv_source_and_case_instruction(self):
         # Third pass: the UCI zip ships `day.csv` (lowercase) plus
         # `hour.csv`; the notebook reads `Day.csv`, so the README must
@@ -181,6 +193,27 @@ class BehaviouralTests(unittest.TestCase):
         x = np.array([[1.0, 2.0], [np.nan, 4.0], [3.0, 6.0]])
         out = KNNImputer(n_neighbors=2).fit_transform(x)
         self.assertFalse(np.isnan(out).any())
+
+    def test_timeline_cell_uses_a_date_axis(self):
+        # Fourth pass: exec the real timeline cell on string dates and
+        # require a date locator with date-like tick labels, so the x
+        # axis stays readable instead of 731 overplotted categories.
+        src = next(s for s in SOURCES if 'plt.plot(' in s and '"dteday"' in s)
+        rental_data = pd.DataFrame({
+            "dteday": ["2011-01-01", "2011-07-01", "2012-01-01", "2012-07-01"],
+            "cnt": [100, 300, 250, 400],
+        })
+        ns = {"pd": pd, "plt": plt, "rental_data": rental_data}
+        try:
+            exec(src, ns)
+            fig = plt.gcf()
+            fig.canvas.draw()
+            ax = fig.axes[0]
+            self.assertIn("Date", type(ax.xaxis.get_major_locator()).__name__)
+            labels = [t.get_text() for t in ax.get_xticklabels()]
+            self.assertTrue(any(len(l) >= 7 and l[4] == "-" for l in labels), labels)
+        finally:
+            plt.close("all")
 
 
 if __name__ == "__main__":
